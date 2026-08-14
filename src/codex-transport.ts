@@ -27,6 +27,7 @@
 
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { spawnSync } from "node:child_process";
+import { normalizeSpawnEnv, spawnCommand } from "./win32-spawn";
 import { mkdirSync, rmSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -79,9 +80,14 @@ export function probeCodexWsSupport(
 
 function defaultRunCodexAppServerHelp(): string | null {
   try {
-    const res = spawnSync("codex", ["app-server", "--help"], {
+    // Windows: resolve the `.cmd` shim + guarantee an uppercase `PATH` key,
+    // otherwise this probe always fails and `auto` silently falls back to the
+    // non-ws transport on a perfectly good install. No-ops on POSIX.
+    const env = normalizeSpawnEnv(process.env);
+    const res = spawnSync(spawnCommand("codex", env), ["app-server", "--help"], {
       encoding: "utf-8",
       timeout: 5000,
+      env,
     });
     if (res.error || typeof res.stdout !== "string") return null;
     return res.stdout + (res.stderr ?? "");

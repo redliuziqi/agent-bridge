@@ -11,6 +11,7 @@ import {
 } from "./build-info";
 import { StateDirResolver } from "./state-dir";
 import { parsePositiveIntEnv } from "./env-utils";
+import { normalizeSpawnEnv } from "./win32-spawn";
 import { isAgentBridgeDaemon, isAgentBridgeProcess, isProcessAlive } from "./process-lifecycle";
 import {
   readUnifiedDaemonRecord,
@@ -508,13 +509,16 @@ export class DaemonLifecycle {
     this.stateDir.ensure();
     this.log(`Launching detached daemon on control port ${this.controlPort}`);
 
+    // process.execPath is absolute so this spawn needs no PATH lookup, but the
+    // daemon it starts spawns `codex` itself — normalizeSpawnEnv here means the
+    // child inherits a usable uppercase `PATH` on Windows. No-op on POSIX.
     const daemonProc = spawn(process.execPath, ["run", DAEMON_PATH], {
       cwd: process.cwd(),
-      env: {
+      env: normalizeSpawnEnv({
         ...process.env,
         AGENTBRIDGE_CONTROL_PORT: String(this.controlPort),
         AGENTBRIDGE_STATE_DIR: this.stateDir.dir,
-      },
+      }),
       detached: true,
       stdio: "ignore",
     });

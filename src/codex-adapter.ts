@@ -15,6 +15,7 @@ import { EventEmitter } from "node:events";
 import { StateDirResolver } from "./state-dir";
 import { cleanupPorts, portPidsCommand } from "./port-cleanup";
 import { createProcessLogger, type ProcessLogger } from "./process-log";
+import { normalizeSpawnEnv, spawnCommand } from "./win32-spawn";
 import type { BridgeMessage } from "./types";
 import type { ServerWebSocket } from "bun";
 import {
@@ -364,8 +365,14 @@ export class CodexAdapter extends EventEmitter {
 
   /** Spawn the `codex app-server` child and wire its lifecycle/log handlers. */
   private spawnAppServer(listen: string) {
-    this.proc = spawn("codex", ["app-server", "--listen", listen], {
+    // Windows: `codex` is an npm `.cmd` shim and libuv neither applies PATHEXT
+    // to a bare name nor reads a differently-cased `Path` key — without this the
+    // daemon dies with `uv_spawn 'codex'` ENOENT after 3 bootstrap attempts.
+    // Both helpers are no-ops on POSIX. See src/win32-spawn.ts.
+    const childEnv = normalizeSpawnEnv(process.env);
+    this.proc = spawn(spawnCommand("codex", childEnv), ["app-server", "--listen", listen], {
       stdio: ["pipe", "pipe", "pipe"],
+      env: childEnv,
     });
     // Retain the pid independently of `this.proc` (which stop() nulls): the
     // daemon's process.on("exit") last gasp uses it to guarantee the app-server

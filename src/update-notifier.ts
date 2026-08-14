@@ -31,6 +31,7 @@ import { createInterface } from "node:readline";
 import { atomicWriteJson } from "./atomic-json";
 import { StateDirResolver } from "./state-dir";
 import { isStableUpgrade, isStableVersion } from "./version-utils";
+import { normalizeSpawnEnv, spawnCommand } from "./win32-spawn";
 import { parsePositiveIntEnv } from "./env-utils";
 
 export const PACKAGE_NAME = "@raysonmeng/agentbridge";
@@ -199,7 +200,10 @@ function updatePromptDisabled(env: NodeJS.ProcessEnv): boolean {
 }
 
 function defaultInstallUpdate(cmd: string, args: string[]): UpdateInstallResult {
-  const res = spawnSync(cmd, args, { stdio: "inherit" });
+  // `npm` is a `.cmd` shim on Windows — same libuv PATH/PATHEXT limitation as
+  // claude/codex, so the self-update would report ENOENT. No-ops on POSIX.
+  const env = normalizeSpawnEnv(process.env);
+  const res = spawnSync(spawnCommand(cmd, env), args, { stdio: "inherit", env });
   if (res.error) return { ok: false, status: res.status, error: res.error };
   return { ok: res.status === 0, status: res.status };
 }
