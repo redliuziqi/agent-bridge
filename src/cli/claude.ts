@@ -13,6 +13,7 @@ import { BUILD_INFO } from "../build-info";
 import { guardAgentBridgeEnv, normalizeEnvGuardMode } from "../env-guard";
 import { parsePositiveIntEnv } from "../env-utils";
 import { applyPairEnv, parsePairFlag, type PairResolution } from "../pair-resolver";
+import { normalizeSpawnEnv, spawnCommand } from "../win32-spawn";
 import { appendTraceEvent, pickRelevantEnv } from "../trace-log";
 import {
   CLAUDE_MAX_PERMISSION_SUPPRESSORS,
@@ -109,9 +110,14 @@ export async function runClaude(args: string[]) {
     ...rest,
   ];
 
-  const child = spawn("claude", fullArgs, {
+  // Windows: `process.env` may carry `Path` (shell casing) rather than `PATH`,
+  // and `claude` is a `.cmd` shim — libuv handles neither. normalizeSpawnEnv +
+  // spawnCommand fix both without `shell: true` (which would need argv quoting).
+  // Both are no-ops on POSIX. See src/win32-spawn.ts.
+  const childEnv = normalizeSpawnEnv(process.env);
+  const child = spawn(spawnCommand("claude", childEnv), fullArgs, {
     stdio: "inherit",
-    env: process.env,
+    env: childEnv,
   });
 
   child.on("exit", (code, signal) => {

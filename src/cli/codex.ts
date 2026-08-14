@@ -26,6 +26,7 @@ import { pairScopedCommand } from "../pair-command";
 import { appendRotatingLog } from "../rotating-log";
 import { applyPairEnv, parsePairFlag, type PairResolution } from "../pair-resolver";
 import { StderrRingBuffer } from "../stderr-ring-buffer";
+import { normalizeSpawnEnv, spawnCommand } from "../win32-spawn";
 import {
   readRawCurrentThread,
   readUsableCurrentThread,
@@ -70,13 +71,16 @@ function appendWrapperLog(path: string, entry: string): void {
  * User-provided values take precedence — we only set defaults.
  */
 function buildChildEnv(): NodeJS.ProcessEnv {
-  return {
+  // normalizeSpawnEnv guarantees an uppercase `PATH` key on Windows, where the
+  // shell may expose `Path` and libuv's exe lookup reads only `PATH` from an
+  // explicit env object (ENOENT otherwise). No-op on POSIX.
+  return normalizeSpawnEnv({
     ...process.env,
     RUST_BACKTRACE: process.env.RUST_BACKTRACE ?? "full",
     RUST_LOG:
       process.env.RUST_LOG ??
       "info,codex_core=debug,codex_tui=debug,codex_app_server=debug",
-  };
+  });
 }
 
 /** Flags that AgentBridge owns for codex command. */
@@ -469,10 +473,14 @@ export async function runCodex(args: string[]) {
     `spawn: codex ${redactArgv(fullArgs).map((a) => (a.includes(" ") ? JSON.stringify(a) : a)).join(" ")}`,
   );
 
-  const child = spawn("codex", fullArgs, {
+  const childEnv = buildChildEnv();
+  // Windows: resolve the `.cmd` shim explicitly — libuv does not apply PATHEXT
+  // to a bare name. Returns "codex" unchanged on POSIX and when unresolvable,
+  // so the ENOENT handler below still prints the install hint.
+  const child = spawn(spawnCommand("codex", childEnv), fullArgs, {
     // inherit stdin + stdout (TUI needs raw TTY), pipe stderr so we can tee.
     stdio: ["inherit", "inherit", "pipe"],
-    env: buildChildEnv(),
+    env: childEnv,
   });
 
   if (typeof child.pid === "number") {
