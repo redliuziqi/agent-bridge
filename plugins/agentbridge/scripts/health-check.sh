@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+#
+# Hint-only health check for AgentBridge startup. These hooks NEVER orchestrate
+# the daemon — they only print hints. (This note used to live in a `description`
+# key inside hooks.json, but Codex's hook parser rejects unknown fields there:
+# `unknown field 'description', expected 'hooks'`. Claude Code tolerated it;
+# Codex does not, and the file is shared by both hosts.)
 
 set -uo pipefail
 

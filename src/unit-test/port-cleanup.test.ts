@@ -3,6 +3,7 @@ import {
   cleanupPorts,
   isCodexAppServerCommandLine,
   killPidCommand,
+  killTreeCommand,
   parsePids,
   portPidsCommand,
   processCommandLineCommand,
@@ -42,6 +43,25 @@ describe("port-cleanup command construction", () => {
     const win = killPidCommand("99", "win32");
     expect(win.cmd).toBe("powershell.exe");
     expect(win.args[2]).toContain("Stop-Process -Id 99 -Force");
+  });
+
+  test("killTreeCommand kills descendants on win32 (orphaned app-server fix)", () => {
+    // On Windows a SIGTERM'd daemon never runs its exit handler, so the child
+    // `codex app-server` survives and keeps holding the pair's port. /T makes
+    // taskkill take the whole tree; /F is required because the headless
+    // app-server has no window to receive a polite close.
+    const win = killTreeCommand("4242", "win32");
+    expect(win.cmd).toBe("taskkill.exe");
+    expect(win.args).toEqual(["/PID", "4242", "/T", "/F"]);
+  });
+
+  test("killTreeCommand signals the process GROUP on posix, not a bare pid", () => {
+    // POSIX really delivers SIGTERM, so the daemon still gets to shut down
+    // cleanly; the negative pid just widens it to the group.
+    expect(killTreeCommand("4242", "darwin")).toEqual({
+      cmd: "kill",
+      args: ["-TERM", "-4242"],
+    });
   });
 });
 

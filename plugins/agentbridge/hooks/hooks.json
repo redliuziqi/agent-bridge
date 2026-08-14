@@ -1,5 +1,4 @@
 {
-  "description": "Hint-only health checks for AgentBridge startup. These hooks never orchestrate the daemon.",
   "hooks": {
     "SessionStart": [
       {

@@ -80,6 +80,29 @@ export function killPidCommand(pid: string, platform: NodeJS.Platform = process.
   return { cmd: "kill", args: [pid] };
 }
 
+/**
+ * Command that terminates a PID **and its whole descendant tree**.
+ *
+ * Needed because `process.kill(pid, "SIGTERM")` on Windows maps to
+ * TerminateProcess: the target's `SIGTERM`/`exit` handlers never run. The
+ * daemon relies on its `process.on("exit")` hook to call
+ * `codex.forceKillAppServerSync()`, so a SIGTERM'd daemon leaves the
+ * `codex app-server` child orphaned, still holding the pair's port and blocking
+ * the next launch with "Port 4510 … is already in use".
+ *
+ * `taskkill /T /F` kills the tree in one call, reclaiming the port even though
+ * the daemon never got to clean up after itself. POSIX genuinely delivers
+ * SIGTERM and runs the handlers, so it keeps a negative-pid group kill and the
+ * daemon's own orderly shutdown.
+ */
+export function killTreeCommand(pid: string, platform: NodeJS.Platform = process.platform): PortCommand {
+  if (platform === "win32") {
+    return { cmd: "taskkill.exe", args: ["/PID", pid, "/T", "/F"] };
+  }
+  // Negative pid = process group, matching terminateProcessSync's group mode.
+  return { cmd: "kill", args: ["-TERM", `-${pid}`] };
+}
+
 /** Split command output into deduplicated, trimmed, non-empty PID strings. */
 export function parsePids(output: string): string[] {
   const seen = new Set<string>();

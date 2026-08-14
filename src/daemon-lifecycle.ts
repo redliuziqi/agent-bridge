@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync, openSync, closeSync, constants } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { atomicWriteJson, atomicWriteText } from "./atomic-json";
@@ -12,6 +12,7 @@ import {
 import { StateDirResolver } from "./state-dir";
 import { parsePositiveIntEnv } from "./env-utils";
 import { normalizeSpawnEnv } from "./win32-spawn";
+import { killTreeCommand } from "./port-cleanup";
 import { isAgentBridgeDaemon, isAgentBridgeProcess, isProcessAlive } from "./process-lifecycle";
 import {
   readUnifiedDaemonRecord,
@@ -707,6 +708,28 @@ export class DaemonLifecycle {
       this.log(`Pid ${pid} is alive but is NOT an AgentBridge daemon — refusing to kill. Cleaning up stale pid file.`);
       this.cleanup();
       return false;
+    }
+
+    // Windows: `process.kill(pid, "SIGTERM")` maps to TerminateProcess, so the
+    // daemon's SIGTERM/exit handlers never run — and it is that exit handler
+    // which calls codex.forceKillAppServerSync(). A SIGTERM'd daemon therefore
+    // leaves an orphaned `codex app-server` holding the pair's port, so the next
+    // launch fails with "Port 4510 … is already in use". Kill the whole tree
+    // instead. POSIX genuinely delivers the signal, so it keeps the graceful
+    // SIGTERM → SIGKILL path below and the daemon cleans up after itself.
+    if (process.platform === "win32") {
+      const { cmd, args } = killTreeCommand(String(pid), "win32");
+      this.log(`Killing daemon pid ${pid} and its children (win32 tree kill)`);
+      try {
+        execFileSync(cmd, args, { stdio: "ignore", timeout: 10_000 });
+      } catch {
+        // taskkill exits non-zero when the pid is already gone — the
+        // isProcessAlive check below is the real verdict.
+      }
+      const gone = !isProcessAlive(pid);
+      if (!gone) this.log(`Daemon pid ${pid} still alive after tree kill`);
+      this.cleanup();
+      return gone;
     }
 
     // Try graceful shutdown first (SIGTERM)

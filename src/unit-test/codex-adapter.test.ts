@@ -2525,6 +2525,56 @@ describe("CodexAdapter.forceKillAppServerSync", () => {
     adapter.appServerPid = 2147483646;
     expect(() => adapter.forceKillAppServerSync()).not.toThrow();
   });
+
+  test.skipIf(process.platform !== "win32")(
+    "win32: also kills the GRANDCHILD, not just the launcher (orphan port bug)",
+    async () => {
+      // The real shape of the bug: `codex` is an npm shim, so the pid we retain
+      // is a `node.exe` launcher and the actual `codex.exe` app-server is its
+      // CHILD. Killing only the launcher left that child alive holding the
+      // pair's port, so the next launch failed with "Port 45xx already in use".
+      // Model it with a parent that spawns a long-lived grandchild.
+      const adapter = createAdapter();
+      const parent = spawn(
+        process.execPath,
+        [
+          "-e",
+          `const { spawn } = require("child_process");` +
+            `const g = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore" });` +
+            `console.log(g.pid);` +
+            `setInterval(() => {}, 1 << 30);`,
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+
+      const grandchildPid = await new Promise<number>((resolve, reject) => {
+        let buf = "";
+        parent.stdout!.on("data", (d) => {
+          buf += String(d);
+          const n = Number.parseInt(buf.trim(), 10);
+          if (Number.isInteger(n) && n > 0) resolve(n);
+        });
+        setTimeout(() => reject(new Error("grandchild pid never reported")), 8000);
+      });
+
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      expect(alive(grandchildPid)).toBe(true);
+
+      adapter.appServerPid = parent.pid;
+      adapter.forceKillAppServerSync();
+
+      // taskkill /T is synchronous enough that a short settle suffices.
+      for (let i = 0; i < 30 && alive(grandchildPid); i++) await sleep(100);
+      expect(alive(grandchildPid)).toBe(false);
+    },
+  );
 });
 
 describe("CodexAdapter turn/steer (protocol v2 B0)", () => {

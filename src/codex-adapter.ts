@@ -13,7 +13,7 @@ import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { EventEmitter } from "node:events";
 import { StateDirResolver } from "./state-dir";
-import { cleanupPorts, portPidsCommand } from "./port-cleanup";
+import { cleanupPorts, killTreeCommand, portPidsCommand } from "./port-cleanup";
 import { createProcessLogger, type ProcessLogger } from "./process-log";
 import { normalizeSpawnEnv, spawnCommand } from "./win32-spawn";
 import type { BridgeMessage } from "./types";
@@ -502,6 +502,23 @@ export class CodexAdapter extends EventEmitter {
   forceKillAppServerSync(): void {
     const pid = this.appServerPid;
     if (pid === null) return;
+
+    // Windows: the pid we hold is npm's `node.exe` launcher, NOT the real
+    // `codex.exe` app-server it forks. Node also has no true SIGKILL here, so
+    // `process.kill(pid)` terminates only the launcher and leaves the actual
+    // app-server parentless but ALIVE — still holding the pair's port, which
+    // makes the next launch fail with "Port 45xx … is already in use".
+    // taskkill /T /F takes the whole tree, so the real child dies too.
+    if (process.platform === "win32") {
+      const { cmd, args } = killTreeCommand(String(pid), "win32");
+      try {
+        execFileSync(cmd, args, { stdio: "ignore", timeout: 5_000 });
+      } catch {
+        // already gone, or taskkill unavailable — fall through to the signal
+        // below so we still make a best effort.
+      }
+    }
+
     try {
       process.kill(pid, "SIGKILL");
     } catch {
